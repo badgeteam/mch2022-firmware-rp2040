@@ -1,0 +1,3 @@
+/* The firmware is started by the bootloader, which contains the second stage bootloader
+   (boot2) at the start of flash. The firmware therefore does not get its own copy of boot2:
+   this file replaces the SDK version of section_boot2.incl with an empty one. */

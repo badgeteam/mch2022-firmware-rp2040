@@ -94,12 +94,17 @@ static void jump_to_vtor(uint32_t vtor) {
     // Copyright (c) 2010 LeafLabs LLC.
     // Modified 2021 Brian Starkey <stark3y@gmail.com>
     // Originally under The MIT License
-    uint32_t reset_vector = *(volatile uint32_t *) (vtor + 0x04);
+    uint32_t stack_pointer = *(volatile uint32_t *) (vtor + 0x00);
+    uint32_t reset_vector  = *(volatile uint32_t *) (vtor + 0x04);
 
-    SCB->VTOR = (volatile uint32_t)(vtor);
+    SCB->VTOR = vtor;
 
-    asm volatile("msr msp, %0" ::"g"(*(volatile uint32_t *) vtor));
-    asm volatile("bx %0" ::"r"(reset_vector));
+    // MSR only accepts a register operand, so both values must be in registers
+    asm volatile(
+        "msr msp, %0\n"
+        "bx %1\n" ::"r"(stack_pointer),
+        "r"(reset_vector));
+    __builtin_unreachable();
 }
 
 static uint32_t handle_sync(uint32_t *args_in, uint8_t *data_in, uint32_t *resp_args_out, uint8_t *resp_data_out);

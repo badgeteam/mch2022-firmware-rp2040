@@ -301,11 +301,7 @@ void i2c_task() {
 
         absolute_time_t now = get_absolute_time();
 
-#ifdef NDEBUG
-        if (now > next_button_poll) {
-#else
-        if (now._private_us_since_boot > next_button_poll._private_us_since_boot) {
-#endif
+        if (absolute_time_diff_us(next_button_poll, now) > 0) {
             next_button_poll = delayed_by_ms(now, 30);
 
             // Read inputs
@@ -334,11 +330,7 @@ void i2c_task() {
             }
         }
 
-#ifdef NDEBUG
-        if (now > next_adc_read) {  // Once every 250ms
-#else
-        if (now._private_us_since_boot > next_adc_read._private_us_since_boot) {  // Once every 250ms
-#endif
+        if (absolute_time_diff_us(next_adc_read, now) > 0) {  // Once every 250ms
             next_adc_read = delayed_by_ms(now, 250);
 
             i2c_registers.registers[I2C_REGISTER_CHARGING_STATE] = !gpio_get(BATT_CHRG_PIN);

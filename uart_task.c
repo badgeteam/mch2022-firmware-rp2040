@@ -26,11 +26,7 @@
 bool    esp32_reset_active    = false;
 uint8_t esp32_reset_state     = 0;
 uint8_t esp32_reset_app_state = 0;
-#ifdef NDEBUG
-absolute_time_t esp32_reset_timeout = 0;
-#else
-absolute_time_t esp32_reset_timeout = {._private_us_since_boot = 0};
-#endif
+absolute_time_t esp32_reset_timeout;  // Zero-initialized (works for both the plain and the opaque absolute_time_t type)
 bool fpga_loopback_active = false;
 
 cdc_line_coding_t current_line_coding[2];
@@ -240,11 +236,7 @@ void uart_task(void) {
     }
 
     absolute_time_t now = get_absolute_time();
-#ifdef NDEBUG
-    if ((esp32_reset_active) && now > esp32_reset_timeout) {
-#else
-    if ((esp32_reset_active) && now._private_us_since_boot > esp32_reset_timeout._private_us_since_boot) {
-#endif
+    if ((esp32_reset_active) && absolute_time_diff_us(esp32_reset_timeout, now) > 0) {
         if (esp32_reset_active) {
             gpio_put(ESP32_EN_PIN, true);
             esp32_reset_active  = false;
