@@ -50,19 +50,14 @@ void webusb_task() {
         webusb_esp32_mode_change_requested = false;
     }
 
-    // Data transfer
-    for (uint8_t idx = 0; idx < CFG_TUD_VENDOR; idx++) {
-        int available = tud_vendor_n_available(idx);
-        if (available > 0) {
-            uint8_t  buffer[256];
-            uint32_t length = tud_vendor_n_read(idx, buffer, sizeof(buffer));
-            if (idx == WEBUSB_IDX_ESP32) {
-                uart_write_blocking(UART_ESP32, buffer, length);
-            } else if (idx == WEBUSB_IDX_FPGA) {
-                uart_write_blocking(UART_FPGA, buffer, length);
-            }
-        }
-    }
+    // Data transfer between the vendor interfaces and the UARTs is handled by uart_task()
+}
+
+// Called when the USB connection is (re)configured or lost. The web page that set the status
+// can't clear it anymore, so the serial ports go back to the CDC interfaces.
+void webusb_reset_status() {
+    webusb_esp32_status = 0x0000;
+    webusb_fpga_status  = 0x0000;
 }
 
 #define WEBUSB_LANDING_PAGE_URL "mch2022.badge.team"
@@ -128,6 +123,9 @@ bool tud_vendor_control_xfer_cb(uint8_t rhport, uint8_t stage, tusb_control_requ
                     }
                 }
                 if (request->bRequest == 0x24) {  // Set baudrate
+                    if (request->wValue == 0) {
+                        return false;  // Stall: a baudrate of 0 is not valid
+                    }
                     if (request->wIndex == ITF_NUM_VENDOR_0) {
                         webusb_esp32_baudrate_override_requested = true;
                         webusb_esp32_baudrate_override_value     = (request->wValue) * 100;
@@ -151,7 +149,7 @@ bool tud_vendor_control_xfer_cb(uint8_t rhport, uint8_t stage, tusb_control_requ
                     }
                 }
                 if (request->bRequest == 0x27) {  // Get firmware version
-                    uint8_t version = FW_VERSION;
+                    static uint8_t version = FW_VERSION;  // Static: the buffer must stay valid for the whole control transfer
                     return tud_control_xfer(rhport, request, (void*) &version, 1);
                 }
 

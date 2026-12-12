@@ -9,11 +9,10 @@ void setup_uart();
 
 // USB CDC serial port
 void uart_task(void);
-void cdc_send(uint8_t itf, uint8_t* buf, uint32_t count);
 
-// Hardware serial port
-void on_esp32_uart_rx();
-void on_fpga_uart_rx();
+// Hardware serial port (UART receive interrupt handlers)
+void on_esp32_uart_rx(void);
+void on_fpga_uart_rx(void);
 
 // Stdio via CDC 2
 bool stdio_usb_init_cdc2();

@@ -12,19 +12,24 @@
 
 #include "bsp/board.h"
 #include "hardware.h"
+#include "hardware/clocks.h"
 #include "hardware/pwm.h"
 #include "pico/stdlib.h"
 
-uint32_t pwm_set_freq_duty(uint slice_num, uint chan, uint32_t freq, int duty) {
-    uint32_t clock     = 125000000;
-    uint32_t divider16 = clock / freq / 4096 + (clock % (freq * 4096) != 0);
-    if (divider16 / 16 == 0) {
+static uint32_t pwm_set_freq_duty(uint slice_num, uint chan, uint32_t freq, uint8_t duty) {
+    uint64_t clock = clock_get_hz(clk_sys);
+    // Smallest clock divider (in 1/16 steps) that makes one PWM period fit in at most 65535 counts. The period
+    // is then wrap + 1 counts with wrap + 1 <= 65535, so a level of wrap + 1 (always high) still fits in 16 bits.
+    uint64_t period16  = clock * 16;
+    uint64_t steps     = (uint64_t) freq * 65535;
+    uint64_t divider16 = (period16 + steps - 1) / steps;
+    if (divider16 < 16) {
         divider16 = 16;
     }
-    uint32_t wrap = clock * 16 / divider16 / freq - 1;
-    pwm_set_clkdiv_int_frac(slice_num, divider16 / 16, divider16 & 0xF);
-    pwm_set_wrap(slice_num, wrap);
-    pwm_set_chan_level(slice_num, chan, wrap * duty / 255);
+    uint32_t wrap = (uint32_t) (period16 / divider16 / freq) - 1;
+    pwm_set_clkdiv_int_frac(slice_num, (uint8_t) (divider16 / 16), (uint8_t) (divider16 & 0xF));
+    pwm_set_wrap(slice_num, (uint16_t) wrap);
+    pwm_set_chan_level(slice_num, chan, (uint16_t) ((wrap + 1) * duty / 255));  // 255 is fully on
     return wrap;
 }
 

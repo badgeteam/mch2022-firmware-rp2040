@@ -24,8 +24,8 @@ def generateBlock(blockNumber, totalBlocks, familyId, flags, address, data):
     return uf2
 
 def flashPad(data):
-    data += bytes([0] * (len(data) % (1 << 8)))
-    return data
+    # Pad to a whole number of 256 byte flash pages
+    return data + bytes((-len(data)) % 256)
 
 
 def genHeader(address, data):
@@ -46,7 +46,7 @@ def main():
     appAddress        = 0x10010000
     
     if len(sys.argv) != 4:
-        print("Usage: {} bootloader_binary application_binary output_uf2")
+        print("Usage: {} bootloader_binary application_binary output_uf2".format(sys.argv[0]))
         sys.exit(1)
     
     bootloaderFilename = sys.argv[1]
@@ -61,6 +61,10 @@ def main():
     
     bootloaderBin = flashPad(bootloaderBin)
     appBin = flashPad(appBin)
+
+    if len(bootloaderBin) > headerAddress - bootloaderAddress:
+        print("Bootloader binary is too large ({} bytes, at most {} bytes fit)".format(len(bootloaderBin), headerAddress - bootloaderAddress))
+        sys.exit(1)
     header = flashPad(genHeader(appAddress, appBin))
     
     outputUf2 = bytes([])

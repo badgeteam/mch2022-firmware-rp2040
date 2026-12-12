@@ -38,6 +38,7 @@
 #endif
 
 // The bootloader can be entered in three ways:
+//  - BOOTLOADER_ENTRY_PIN held low at reset
 //  - Watchdog scratch[5] == BOOTLOADER_ENTRY_MAGIC && scratch[6] == ~BOOTLOADER_ENTRY_MAGIC
 //  - No valid image header
 #define BOOTLOADER_ENTRY_PIN   4  // Menu button
@@ -77,6 +78,19 @@
 #define WRITE_ADDR_MIN (XIP_BASE + IMAGE_HEADER_OFFSET + FLASH_SECTOR_SIZE)
 #define ERASE_ADDR_MIN (XIP_BASE + IMAGE_HEADER_OFFSET)
 #define FLASH_ADDR_MAX (XIP_BASE + PICO_FLASH_SIZE_BYTES)
+
+#define BOOTROM_SIZE_BYTES (16 * 1024)
+
+// True if [addr, addr + size) lies within [start, end). Written so that it can't overflow.
+static bool range_within(uint32_t addr, uint32_t size, uint32_t start, uint32_t end) {
+    return (addr >= start) && (addr <= end) && (size <= end - addr);
+}
+
+// Memory that can be read without side effects or bus faults: boot ROM, flash and SRAM
+static bool is_readable_range(uint32_t addr, uint32_t size) {
+    return range_within(addr, size, ROM_BASE, ROM_BASE + BOOTROM_SIZE_BYTES) || range_within(addr, size, XIP_BASE, FLASH_ADDR_MAX) ||
+           range_within(addr, size, SRAM_BASE, SRAM_END);
+}
 
 static void disable_interrupts(void) {
     SysTick->CTRL &= ~1;
@@ -230,12 +244,15 @@ static bool is_error(uint32_t status) { return status == RSP_ERR; }
 static uint32_t handle_sync(uint32_t *args_in, uint8_t *data_in, uint32_t *resp_args_out, uint8_t *resp_data_out) { return RSP_SYNC; }
 
 static uint32_t size_read(uint32_t *args_in, uint32_t *data_len_out, uint32_t *resp_data_len_out) {
+    uint32_t addr = args_in[0];
     uint32_t size = args_in[1];
     if (size > MAX_DATA_LEN) {
         return RSP_ERR;
     }
 
-    // TODO: Validate address
+    if (!is_readable_range(addr, size)) {
+        return RSP_ERR;
+    }
 
     *data_len_out      = 0;
     *resp_data_len_out = size;
@@ -261,7 +278,9 @@ static uint32_t size_csum(uint32_t *args_in, uint32_t *data_len_out, uint32_t *r
         return RSP_ERR;
     }
 
-    // TODO: Validate address
+    if (!is_readable_range(addr, size)) {
+        return RSP_ERR;
+    }
 
     *data_len_out      = 0;
     *resp_data_len_out = 0;
@@ -306,7 +325,9 @@ static uint32_t size_crc(uint32_t *args_in, uint32_t *data_len_out, uint32_t *re
         return RSP_ERR;
     }
 
-    // TODO: Validate address
+    if (!is_readable_range(addr, size)) {
+        return RSP_ERR;
+    }
 
     *data_len_out      = 0;
     *resp_data_len_out = 0;
@@ -359,8 +380,8 @@ static uint32_t handle_erase(uint32_t *args_in, uint8_t *data_in, uint32_t *resp
     uint32_t addr = args_in[0];
     uint32_t size = args_in[1];
 
-    if ((addr < ERASE_ADDR_MIN) || (addr + size >= FLASH_ADDR_MAX)) {
-        // Outside flash
+    if (!range_within(addr, size, ERASE_ADDR_MIN, FLASH_ADDR_MAX)) {
+        // Outside the erasable part of flash
         return RSP_ERR;
     }
 
@@ -378,8 +399,8 @@ static uint32_t size_write(uint32_t *args_in, uint32_t *data_len_out, uint32_t *
     uint32_t addr = args_in[0];
     uint32_t size = args_in[1];
 
-    if ((addr < WRITE_ADDR_MIN) || (addr + size >= FLASH_ADDR_MAX)) {
-        // Outside flash
+    if (!range_within(addr, size, WRITE_ADDR_MIN, FLASH_ADDR_MAX)) {
+        // Outside the writable part of flash
         return RSP_ERR;
     }
 
@@ -391,8 +412,6 @@ static uint32_t size_write(uint32_t *args_in, uint32_t *data_len_out, uint32_t *
     if (size > MAX_DATA_LEN) {
         return RSP_ERR;
     }
-
-    // TODO: Validate address
 
     *data_len_out      = size;
     *resp_data_len_out = 0;
@@ -425,6 +444,16 @@ struct image_header {
 static_assert(sizeof(struct image_header) == FLASH_PAGE_SIZE, "image_header must be FLASH_PAGE_SIZE bytes");
 
 static bool image_header_ok(struct image_header *hdr) {
+    // Check the header itself before using it. The image has to be in the application area of flash,
+    // aligned, and big enough to hold at least the initial stack pointer and reset vector.
+    if (!range_within(hdr->vtor, hdr->size, WRITE_ADDR_MIN, FLASH_ADDR_MAX)) {
+        return false;
+    }
+
+    if ((hdr->vtor & 0xff) || (hdr->size & 0x3) || (hdr->size < 8)) {
+        return false;
+    }
+
     uint32_t *vtor = (uint32_t *) hdr->vtor;
     uint32_t  calc = calc_crc32((void *) hdr->vtor, hdr->size);
 
@@ -433,13 +462,13 @@ static bool image_header_ok(struct image_header *hdr) {
         return false;
     }
 
-    // Stack pointer needs to be in RAM
-    if (vtor[0] < SRAM_BASE) {
+    // Stack pointer needs to be in RAM (it may point just past the end, the stack grows down)
+    if ((vtor[0] < SRAM_BASE) || (vtor[0] > SRAM_END)) {
         return false;
     }
 
     // Reset vector should be in the image, and thumb (bit 0 set)
-    if ((vtor[1] < hdr->vtor) || (vtor[1] > hdr->vtor + hdr->size) || !(vtor[1] & 1)) {
+    if ((vtor[1] < hdr->vtor) || (vtor[1] >= hdr->vtor + hdr->size) || !(vtor[1] & 1)) {
         return false;
     }
 
@@ -562,7 +591,7 @@ enum state {
 };
 
 static enum state state_wait_for_sync(struct cmd_context *ctx) {
-    int      idx   = 0;
+    uint32_t idx   = 0;
     uint8_t *recv  = (uint8_t *) &ctx->opcode;
     uint8_t *match = (uint8_t *) &ctx->status;
 
@@ -571,12 +600,16 @@ static enum state state_wait_for_sync(struct cmd_context *ctx) {
     while (idx < sizeof(ctx->opcode)) {
         uart_read_blocking(uart0, &recv[idx], 1);
 
-        if (recv[idx] != match[idx]) {
-            // Start again
-            idx = 0;
-        } else {
+        if (recv[idx] == match[idx]) {
             // Move on
             idx++;
+        } else if (recv[idx] == match[0]) {
+            // Start again, with the byte that didn't match as the first byte (SYNC has no other repeated prefix)
+            recv[0] = match[0];
+            idx     = 1;
+        } else {
+            // Start again
+            idx = 0;
         }
     }
 
@@ -660,6 +693,12 @@ static enum state state_error(struct cmd_context *ctx) {
 
 static bool should_stay_in_bootloader() {
     bool wd_says_so = (watchdog_hw->scratch[5] == BOOTLOADER_ENTRY_MAGIC) && (watchdog_hw->scratch[6] == ~BOOTLOADER_ENTRY_MAGIC);
+    if (wd_says_so) {
+        // The request is handled now: a later reset should start the application again.
+        // Other values (such as the crash indication of the firmware) are left alone.
+        watchdog_hw->scratch[5] = 0;
+        watchdog_hw->scratch[6] = 0;
+    }
     return !gpio_get(BOOTLOADER_ENTRY_PIN) || wd_says_so;
 }
 

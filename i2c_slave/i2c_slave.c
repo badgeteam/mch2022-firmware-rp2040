@@ -12,7 +12,7 @@
 typedef struct i2c_slave_t {
     i2c_inst_t         *i2c;
     i2c_slave_handler_t handler;
-    enum { ST_IDLE, ST_START, ST_WRITE, ST_READ } state;
+    volatile enum { ST_IDLE, ST_START, ST_WRITE, ST_READ } state;  // Also read outside of the interrupt handler
 } i2c_slave_t;
 
 static i2c_slave_t i2c_slaves[2];

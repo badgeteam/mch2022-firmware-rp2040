@@ -18,6 +18,7 @@
 #include "hardware.h"
 #include "hardware/adc.h"
 #include "hardware/structs/watchdog.h"
+#include "hardware/sync.h"
 #include "hardware/watchdog.h"
 #include "lcd.h"
 #include "nec_transmit.h"
@@ -27,9 +28,11 @@
 #include "version.h"
 #include "ws2812.h"
 
-static bool interrupt_target = false;
-static bool interrupt_state  = false;
-static bool interrupt_clear  = false;
+// Shared with the I2C interrupt handler
+static volatile bool interrupt_target = false;
+static volatile bool interrupt_clear  = false;
+
+static bool interrupt_state = false;
 
 static bool usb_mounted           = false;
 static bool usb_suspended         = false;
@@ -40,7 +43,8 @@ static bool    webusb_interrupt = false;
 
 static int ir_statemachine = -1;
 
-static struct {
+// Shared with the I2C interrupt handler
+static volatile struct {
     uint8_t registers[256];
     bool    modified[256];
     uint8_t address;
@@ -98,12 +102,15 @@ void setup_i2c_registers(int param_ir_statemachine) {
     i2c_registers.registers[I2C_REGISTER_FW_VER] = FW_VERSION;
 
     pico_unique_board_id_t id;
-    pico_get_unique_board_id((pico_unique_board_id_t*) &i2c_registers.registers[I2C_REGISTER_UID0]);
+    pico_get_unique_board_id(&id);
+    for (uint8_t index = 0; index < PICO_UNIQUE_BOARD_ID_SIZE_BYTES; index++) {
+        i2c_registers.registers[I2C_REGISTER_UID0 + index] = id.id[index];
+    }
 
     for (uint8_t index = 0; index < sizeof(i2c_controlled_gpios); index++) {
         gpio_init(i2c_controlled_gpios[index]);
         gpio_set_dir(i2c_controlled_gpios[index], false);
-        gpio_set_input_enabled(input1_gpios[index], true);
+        gpio_set_input_enabled(i2c_controlled_gpios[index], true);
     }
 
     for (uint8_t index = 0; index < sizeof(input1_gpios); index++) {
@@ -143,8 +150,21 @@ void setup_i2c_registers(int param_ir_statemachine) {
 }
 
 void i2c_register_write(uint8_t reg, uint8_t value) {
+    uint32_t irq_state           = save_and_disable_interrupts();
     i2c_registers.registers[reg] = value;
     i2c_registers.modified[reg]  = true;
+    restore_interrupts(irq_state);
+}
+
+// Multi-byte values are accessed one byte at a time: the register array has no particular alignment
+static uint32_t i2c_register_get_u32(uint8_t reg) {
+    return (uint32_t) i2c_registers.registers[reg] | ((uint32_t) i2c_registers.registers[reg + 1] << 8) |
+           ((uint32_t) i2c_registers.registers[reg + 2] << 16) | ((uint32_t) i2c_registers.registers[reg + 3] << 24);
+}
+
+static void i2c_register_set_u16(uint8_t reg, uint16_t value) {
+    i2c_registers.registers[reg]     = (uint8_t) (value & 0xFF);
+    i2c_registers.registers[reg + 1] = (uint8_t) (value >> 8);
 }
 
 void __not_in_flash_func(i2c_slave_handler)(i2c_inst_t* i2c, i2c_slave_event_t event) {
@@ -155,8 +175,10 @@ void __not_in_flash_func(i2c_slave_handler)(i2c_inst_t* i2c, i2c_slave_event_t e
                 i2c_registers.address           = i2c_read_byte(i2c);
                 i2c_registers.write_in_progress = true;
             } else {
+                // Always take the byte from the FIFO, the I2C driver keeps calling this handler until it is empty
+                uint8_t value = i2c_read_byte(i2c);
                 if (!i2c_registers_read_only[i2c_registers.address]) {
-                    i2c_registers.registers[i2c_registers.address] = i2c_read_byte(i2c);
+                    i2c_registers.registers[i2c_registers.address] = value;
                     i2c_registers.modified[i2c_registers.address]  = true;
                 }
                 i2c_registers.address++;
@@ -196,8 +218,8 @@ void i2c_handle_register_write(uint8_t reg, uint8_t value) {
             }
             break;
         case I2C_REGISTER_FPGA:
-            gpio_put(FPGA_RESET, (i2c_registers.registers[I2C_REGISTER_FPGA] & 0x01));
-            fpga_loopback((i2c_registers.registers[I2C_REGISTER_FPGA] & 0x02));
+            gpio_put(FPGA_RESET, (value & 0x01));
+            fpga_loopback((value & 0x02));
             break;
         case I2C_REGISTER_LCD_BACKLIGHT:
             lcd_backlight(value);
@@ -247,8 +269,7 @@ void i2c_handle_register_write(uint8_t reg, uint8_t value) {
                 uint8_t length = i2c_registers.registers[I2C_REGISTER_WS2812_LENGTH];
                 if (length > 10) length = 10;
                 for (uint8_t i = 0; i < length; i++) {
-                    uint32_t* value = (uint32_t*) &i2c_registers.registers[I2C_REGISTER_WS2812_LED0_DATA0 + (i * 4)];
-                    ws2812_put(*value);
+                    ws2812_put(i2c_register_get_u32(I2C_REGISTER_WS2812_LED0_DATA0 + (i * 4)));
                 }
                 break;
             }
@@ -258,9 +279,116 @@ void i2c_handle_register_write(uint8_t reg, uint8_t value) {
 }
 
 void i2c_task() {
-    bool busy = i2c_slave_transfer_in_progress(I2C_SYSTEM);
-    if (!busy) {
-        // Deal with IRQ first
+    if (i2c_slave_transfer_in_progress(I2C_SYSTEM)) {
+        return;  // Don't touch the registers while the ESP32 is accessing them
+    }
+
+    // Dispatch register writes. The modified flag is cleared before the write is handled,
+    // so a new write to the same register that arrives in the meantime is not lost.
+    for (uint16_t reg = 0; reg < 256; reg++) {
+        if (!i2c_registers.modified[reg]) {
+            continue;
+        }
+        uint32_t irq_state          = save_and_disable_interrupts();
+        i2c_registers.modified[reg] = false;
+        uint8_t value               = i2c_registers.registers[reg];
+        restore_interrupts(irq_state);
+        i2c_handle_register_write((uint8_t) reg, value);
+    }
+
+    // Sample all inputs first, outside of the critical section below
+    uint8_t gpio_in_value = 0;
+    for (uint8_t index = 0; index < sizeof(i2c_controlled_gpios); index++) {
+        gpio_in_value |= (uint8_t) (gpio_get(i2c_controlled_gpios[index]) << index);
+    }
+
+    bool cdone_low = !gpio_get(FPGA_CDONE);
+
+    absolute_time_t now = get_absolute_time();
+
+    bool    poll_buttons = absolute_time_diff_us(next_button_poll, now) > 0;
+    uint8_t input1_value = 0;
+    uint8_t input2_value = 0;
+    if (poll_buttons) {
+        for (uint8_t index = 0; index < sizeof(input1_gpios); index++) {
+            input1_value |= (uint8_t) ((!gpio_get(input1_gpios[index])) << index);
+        }
+        input1_value |= (uint8_t) (board_button_read() << 7);  // Select button
+        for (uint8_t index = 0; index < sizeof(input2_gpios); index++) {
+            input2_value |= (uint8_t) ((!gpio_get(input2_gpios[index])) << index);
+        }
+    }
+
+    bool     read_adc     = absolute_time_diff_us(next_adc_read, now) > 0;  // Once every 250ms
+    bool     charging     = false;
+    uint8_t  adc_register = I2C_REGISTER_ADC_VALUE_VUSB_LO;
+    uint16_t adc_value    = 0;
+    if (read_adc) {
+        charging = !gpio_get(BATT_CHRG_PIN);
+        switch (next_adc_channel) {
+            case 0:
+                adc_select_input(ANALOG_VUSB_ADC);
+                adc_register = I2C_REGISTER_ADC_VALUE_VUSB_LO;
+                break;
+            case 1:
+                adc_select_input(ANALOG_VBAT_ADC);
+                adc_register = I2C_REGISTER_ADC_VALUE_VBAT_LO;
+                break;
+            case 2:
+            default:
+                adc_select_input(ANALOG_TEMP_ADC);
+                adc_register = I2C_REGISTER_ADC_VALUE_TEMP_LO;
+                break;
+        }
+        adc_value = adc_read();
+    }
+
+    // Update the registers with the I2C interrupt held off, so the ESP32 never sees a half-updated
+    // state and register changes made by the interrupt handler (clearing interrupts) are not lost.
+    // If a transfer started in the meantime the update is skipped and retried on the next call.
+    uint32_t irq_state = save_and_disable_interrupts();
+    if (!i2c_slave_transfer_in_progress(I2C_SYSTEM)) {
+        // Set USB state register
+        i2c_registers.registers[I2C_REGISTER_USB] = (uint8_t) ((usb_mounted & 1) | ((usb_suspended & 1) << 1) | ((usb_rempote_wakeup_en & 1) << 2));
+
+        // Set WebUSB mode register
+        i2c_registers.registers[I2C_REGISTER_WEBUSB_MODE] = webusb_mode;
+        if (webusb_interrupt) {
+            webusb_interrupt = false;
+            interrupt_target = true;
+        }
+
+        // Set GPIO input register
+        i2c_registers.registers[I2C_REGISTER_GPIO_IN] = gpio_in_value;
+
+        if (poll_buttons) {
+            next_button_poll = delayed_by_ms(now, 30);
+
+            if (input1_value != i2c_registers.registers[I2C_REGISTER_INPUT1]) interrupt_target = true;
+            i2c_registers.registers[I2C_REGISTER_INTERRUPT1] |= (uint8_t) (input1_value ^ i2c_registers.registers[I2C_REGISTER_INPUT1]);
+            i2c_registers.registers[I2C_REGISTER_INPUT1] = input1_value;
+
+            if (input2_value != i2c_registers.registers[I2C_REGISTER_INPUT2]) interrupt_target = true;
+            i2c_registers.registers[I2C_REGISTER_INTERRUPT2] |= (uint8_t) (input2_value ^ i2c_registers.registers[I2C_REGISTER_INPUT2]);
+            i2c_registers.registers[I2C_REGISTER_INPUT2] = input2_value;
+        } else {
+            // The CDONE pin is part of the input register but should not be polled slowly, so if we're not polling the other buttons just read the FPGA cdone pin and update the register
+            if (cdone_low) {
+                i2c_registers.registers[I2C_REGISTER_INPUT1] |= 1 << 5;
+            } else {
+                i2c_registers.registers[I2C_REGISTER_INPUT1] &= (uint8_t) ~(1 << 5);
+            }
+        }
+
+        if (read_adc) {
+            next_adc_read    = delayed_by_ms(now, 250);
+            next_adc_channel = (uint8_t) ((next_adc_channel + 1) % 3);
+
+            i2c_registers.registers[I2C_REGISTER_CHARGING_STATE] = charging;
+            i2c_register_set_u16(adc_register, adc_value);
+        }
+
+        // Interrupt line to the ESP32
         if (interrupt_clear) {
             gpio_set_dir(ESP32_INT_PIN, false);  // Input, pin has pull-up, idle state
             interrupt_state = false;
@@ -274,96 +402,8 @@ void i2c_task() {
                 gpio_set_dir(ESP32_INT_PIN, false);  // Input, pin has pull-up, idle state
             }
         }
-
-        // Dispatch register writes
-        for (uint16_t reg = 0; reg < 256; reg++) {
-            if (i2c_registers.modified[reg]) {
-                i2c_handle_register_write(reg, i2c_registers.registers[reg]);
-                i2c_registers.modified[reg] = false;
-            }
-        }
-
-        // Set USB state register
-        i2c_registers.registers[I2C_REGISTER_USB] = (usb_mounted & 1) | ((usb_suspended & 1) << 1) | ((usb_rempote_wakeup_en & 1) << 2);
-
-        // Set WebUSB mode register
-        i2c_registers.registers[I2C_REGISTER_WEBUSB_MODE] = webusb_mode;
-        if (webusb_interrupt) {
-            webusb_interrupt = false;
-            interrupt_target = true;
-        }
-
-        // Read GPIO pins
-        uint8_t gpio_in_value = 0;
-        for (uint8_t index = 0; index < sizeof(i2c_controlled_gpios); index++) {
-            gpio_in_value |= gpio_get(i2c_controlled_gpios[index]) << index;
-        }
-
-        absolute_time_t now = get_absolute_time();
-
-        if (absolute_time_diff_us(next_button_poll, now) > 0) {
-            next_button_poll = delayed_by_ms(now, 30);
-
-            // Read inputs
-            uint8_t input1_value = 0;
-            for (uint8_t index = 0; index < sizeof(input1_gpios); index++) {
-                input1_value |= (!gpio_get(input1_gpios[index])) << index;
-            }
-            input1_value |= board_button_read() << 7;  // Select button
-            if (input1_value != i2c_registers.registers[I2C_REGISTER_INPUT1]) interrupt_target = true;
-            i2c_registers.registers[I2C_REGISTER_INTERRUPT1] |= (input1_value ^ i2c_registers.registers[I2C_REGISTER_INPUT1]);
-            i2c_registers.registers[I2C_REGISTER_INPUT1] = input1_value;
-
-            uint8_t input2_value = 0;
-            for (uint8_t index = 0; index < sizeof(input2_gpios); index++) {
-                input2_value |= (!gpio_get(input2_gpios[index])) << index;
-            }
-            if (input2_value != i2c_registers.registers[I2C_REGISTER_INPUT2]) interrupt_target = true;
-            i2c_registers.registers[I2C_REGISTER_INTERRUPT2] |= (input2_value ^ i2c_registers.registers[I2C_REGISTER_INPUT2]);
-            i2c_registers.registers[I2C_REGISTER_INPUT2] = input2_value;
-        } else {
-            // The CDONE pin is part of the input register but should not be polled slowly, so if we're not polling the other buttons just read the FPGA cdone pin and update the register
-            if (!gpio_get(FPGA_CDONE)) {
-                i2c_registers.registers[I2C_REGISTER_INPUT1] |= 1 << 5;
-            } else {
-                i2c_registers.registers[I2C_REGISTER_INPUT1] &= ~(1 << 5);
-            }
-        }
-
-        if (absolute_time_diff_us(next_adc_read, now) > 0) {  // Once every 250ms
-            next_adc_read = delayed_by_ms(now, 250);
-
-            i2c_registers.registers[I2C_REGISTER_CHARGING_STATE] = !gpio_get(BATT_CHRG_PIN);
-
-            switch (next_adc_channel) {
-                case 0:
-                    {
-                        uint16_t* reg_vusb = (uint16_t*) &i2c_registers.registers[I2C_REGISTER_ADC_VALUE_VUSB_LO];
-                        adc_select_input(ANALOG_VUSB_ADC);
-                        *reg_vusb        = adc_read();
-                        next_adc_channel = 1;
-                        break;
-                    }
-                case 1:
-                    {
-                        uint16_t* reg_vbat = (uint16_t*) &i2c_registers.registers[I2C_REGISTER_ADC_VALUE_VBAT_LO];
-                        adc_select_input(ANALOG_VBAT_ADC);
-                        *reg_vbat        = adc_read();
-                        next_adc_channel = 2;
-                        break;
-                    }
-                case 2:
-                default:
-                    {
-                        uint16_t* reg_temp = (uint16_t*) &i2c_registers.registers[I2C_REGISTER_ADC_VALUE_TEMP_LO];
-                        adc_select_input(ANALOG_TEMP_ADC);
-                        *reg_temp        = adc_read();
-                        next_adc_channel = 0;
-                        break;
-                    }
-            }
-        }
     }
+    restore_interrupts(irq_state);
 }
 
 void i2c_usb_set_mounted(bool mounted) { usb_mounted = mounted; }

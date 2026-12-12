@@ -25,7 +25,8 @@ void setup_i2c_peripheral(i2c_inst_t *i2c, uint8_t sda_pin, uint8_t scl_pin, uin
 
 /* MCH2022 I2C peripheral */
 
-struct {
+// Shared with the I2C interrupt handler
+static volatile struct {
     uint8_t registers[4];
     uint8_t address;
     bool    transfer_in_progress;
@@ -46,14 +47,20 @@ void i2c_slave_handler(i2c_inst_t *i2c, i2c_slave_event_t event) {
                 i2c_registers.address              = i2c_read_byte(i2c);
                 i2c_registers.transfer_in_progress = true;
             } else {
+                // Always take the byte from the FIFO, the I2C driver keeps calling this handler until it is empty
+                uint8_t value = i2c_read_byte(i2c);
                 if (i2c_registers.address == I2C_REGISTER_BL_CTRL) {
-                    i2c_registers.registers[i2c_registers.address] = i2c_read_byte(i2c);
+                    i2c_registers.registers[i2c_registers.address] = value;
                 }
                 i2c_registers.address++;
             }
             break;
         case I2C_SLAVE_REQUEST:
-            i2c_write_byte(i2c, i2c_registers.registers[i2c_registers.address]);
+            if (i2c_registers.address < sizeof(i2c_registers.registers)) {
+                i2c_write_byte(i2c, i2c_registers.registers[i2c_registers.address]);
+            } else {
+                i2c_write_byte(i2c, 0x00);  // Not a register
+            }
             i2c_registers.address++;
             break;
         case I2C_SLAVE_FINISH:

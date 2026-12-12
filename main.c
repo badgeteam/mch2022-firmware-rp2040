@@ -43,6 +43,11 @@ void __attribute__((noreturn)) __printflike(1, 0) custom_panic(const char *fmt, 
 
 void check_crashed() {
     bool crashed = (watchdog_hw->scratch[5] == CRASH_INDICATION_MAGIC) && (watchdog_hw->scratch[6] == ~CRASH_INDICATION_MAGIC);
+    if (crashed) {
+        // Report the crash once, a later watchdog reboot should not report it again
+        watchdog_hw->scratch[5] = 0;
+        watchdog_hw->scratch[6] = 0;
+    }
     i2c_set_crash_debug_state(crashed, false);
 }
 #else  // Debug firmware has the default panic handler to allow for debugging
@@ -84,10 +89,16 @@ int main(void) {
 }
 
 // Invoked when device is mounted
-void tud_mount_cb(void) { i2c_usb_set_mounted(true); }
+void tud_mount_cb(void) {
+    webusb_reset_status();  // A new host session, the WebUSB state of the previous one is no longer valid
+    i2c_usb_set_mounted(true);
+}
 
 // Invoked when device is unmounted
-void tud_umount_cb(void) { i2c_usb_set_mounted(false); }
+void tud_umount_cb(void) {
+    webusb_reset_status();
+    i2c_usb_set_mounted(false);
+}
 
 // Invoked when usb bus is suspended
 void tud_suspend_cb(bool remote_wakeup_en) { i2c_usb_set_suspended(true, remote_wakeup_en); }
