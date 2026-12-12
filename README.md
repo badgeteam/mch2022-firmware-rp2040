@@ -11,9 +11,12 @@ Older releases of this firmware were built using pico-sdk version 1.3.1 and 1.5.
 
 ## How to build
 1. [Set up the Pico SDK](https://datasheets.raspberrypi.com/pico/getting-started-with-pico.pdf#page=7) and try to [compile an example](https://datasheets.raspberrypi.com/pico/getting-started-with-pico.pdf#page=9) to check whether it's set up correctly
-2. Run `make build` to build the firmware, `make flash` to flash or `make` to build & flash
+2. Point `PICO_SDK_PATH` at the SDK (an absolute path), or set `PICO_SDK_FETCH_FROM_GIT=1` (and optionally `PICO_SDK_FETCH_FROM_GIT_TAG=2.3.1`) to let CMake download it
+3. Run `make build` to build the firmware, `make flash` to flash or `make` to build & flash
 
 If you're getting compilation errors, make sure you have the newest version of all toolchain components and run `make clean` before retrying.
+
+`make debug` builds the firmware without the bootloader, linked to run on its own (for example when loaded with a debugger). To get debug messages from the bootloader over USB, configure the build with `-DBOOTLOADER_DEBUG=ON`.
 
 ## License information
 

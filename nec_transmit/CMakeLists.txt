@@ -1,5 +1,6 @@
 
 add_library(nec_transmit nec_transmit.c)
+enable_project_warnings(nec_transmit.c)
 
 # invoke pio_asm to assemble state machine code
 pico_generate_pio_header(nec_transmit ${CMAKE_CURRENT_LIST_DIR}/nec_carrier_burst.pio)

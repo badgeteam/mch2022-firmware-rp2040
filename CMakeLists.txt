@@ -16,8 +16,8 @@ add_compile_definitions(PICO_BOOT_STAGE2_CHOOSE_GENERIC_03H=1 PICO_XOSC_STARTUP_
 # per-target UF2 files (the only thing picotool is needed for on RP2040) are not used
 set(PICO_NO_PICOTOOL 1)
 
-# SDK
-include($ENV{PICO_SDK_PATH}/pico_sdk_init.cmake)
+# SDK: found through PICO_SDK_PATH (environment or CMake variable), or downloaded when PICO_SDK_FETCH_FROM_GIT is set
+include(pico_sdk_import.cmake)
 
 project(${NAME} C CXX ASM)
 set(CMAKE_C_STANDARD 11)
@@ -29,14 +29,26 @@ endif()
 
 pico_sdk_init()
 
+# Warnings for the project's own sources. Set per source file, so they don't apply to the SDK sources compiled into the same targets.
+set(PROJECT_WARNING_OPTIONS -Wall -Wextra)
+function(enable_project_warnings)
+    set_source_files_properties(${ARGN} PROPERTIES COMPILE_OPTIONS "${PROJECT_WARNING_OPTIONS}")
+endfunction()
+
+# Bootloader debug output over USB (stdio). Makes the bootloader larger, so it is off by default.
+option(BOOTLOADER_DEBUG "Print bootloader debug messages over USB" OFF)
+
 add_subdirectory(i2c_slave)
+enable_project_warnings(${CMAKE_CURRENT_SOURCE_DIR}/i2c_slave/i2c_slave.c)
 
 # Bootloader
 
 if (CMAKE_BUILD_TYPE STREQUAL "Debug")
     message("Building in debug mode, NOT building bootloader")
 else ()
-    add_executable(${BOOTLOADER} bootloader/main.c bootloader/i2c_peripheral.c)
+    set(BOOTLOADER_SOURCES bootloader/main.c bootloader/i2c_peripheral.c)
+    add_executable(${BOOTLOADER} ${BOOTLOADER_SOURCES})
+    enable_project_warnings(${BOOTLOADER_SOURCES})
 
     function(target_cl_options option)
         target_compile_options(${BOOTLOADER} PRIVATE ${option})
@@ -51,8 +63,6 @@ else ()
     pico_add_extra_outputs(${BOOTLOADER})
     pico_set_binary_type(${BOOTLOADER} copy_to_ram)
 
-    set_target_properties(${BOOTLOADER} PROPERTIES COMPILE_FLAGS "-Wall")
-
     # Use the SDK copy_to_ram linker script with the flash region limited to the bootloader area
     pico_add_linker_script_override_path(${BOOTLOADER} ${CMAKE_CURRENT_SOURCE_DIR}/linker/bootloader FILES pico_flash_region.ld)
 
@@ -65,14 +75,20 @@ else ()
                         i2c_slave
                         cmsis_core)
 
-    pico_enable_stdio_usb(${BOOTLOADER} 1)
+    if (BOOTLOADER_DEBUG)
+        target_compile_definitions(${BOOTLOADER} PRIVATE DEBUG)
+        pico_enable_stdio_usb(${BOOTLOADER} 1)
+    else ()
+        pico_enable_stdio_usb(${BOOTLOADER} 0)
+    endif ()
+    pico_enable_stdio_uart(${BOOTLOADER} 0)  # UART0 is used for the bootloader protocol
 endif ()
 
 # NEC infrared library
 add_subdirectory(nec_transmit)
 
 # Firmware
-add_executable(${NAME}
+set(FIRMWARE_SOURCES
     main.c
     usb_descriptors.c
     uart_task.c
@@ -81,8 +97,11 @@ add_executable(${NAME}
     i2c_peripheral.c
     ws2812.c
 )
+add_executable(${NAME} ${FIRMWARE_SOURCES})
+enable_project_warnings(${FIRMWARE_SOURCES})
 
-pico_generate_pio_header(${NAME} ${CMAKE_CURRENT_LIST_DIR}/ws2812.pio OUTPUT_DIR ${CMAKE_CURRENT_LIST_DIR}/generated)
+# The header is generated in the build directory, which is added to the include path
+pico_generate_pio_header(${NAME} ${CMAKE_CURRENT_LIST_DIR}/ws2812.pio)
 
 if (CMAKE_BUILD_TYPE STREQUAL "Debug")
     message("Debug mode: using default panic handler")

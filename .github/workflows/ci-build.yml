@@ -23,7 +23,9 @@ jobs:
   build:
     runs-on: ubuntu-latest
     env:
-      PICO_SDK_PATH: .pico-sdk
+      # Absolute, because pico_sdk_import.cmake resolves a relative path from the build directory
+      PICO_SDK_PATH: ${{ github.workspace }}/.pico-sdk
+      PICO_SDK_VERSION: 2.3.1
       build_artifact_name: build
 
     steps:
@@ -41,8 +43,9 @@ jobs:
     - name: Checkout RPi Pico SDK
       uses: actions/checkout@v5
       with:
-        path: ${{ env.PICO_SDK_PATH }}
+        path: .pico-sdk
         repository: raspberrypi/pico-sdk
+        ref: ${{ env.PICO_SDK_VERSION }}
         submodules: true
 
     - name: Build firmware

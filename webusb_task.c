@@ -4,7 +4,6 @@
 #include <stdlib.h>
 #include <string.h>
 
-#include "bsp/board.h"
 #include "hardware.h"
 #include "hardware/irq.h"
 #include "hardware/uart.h"
@@ -159,10 +158,4 @@ bool tud_vendor_control_xfer_cb(uint8_t rhport, uint8_t stage, tusb_control_requ
             break;
     }
     return false;  // stall unknown request
-}
-
-bool tud_vendor_control_complete_cb(uint8_t rhport, tusb_control_request_t const* request) {
-    (void) rhport;
-    (void) request;
-    return true;
 }

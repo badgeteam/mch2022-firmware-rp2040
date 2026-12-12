@@ -22,7 +22,7 @@
 #define PICO_FLASH_SIZE_BYTES (2 * 1024 * 1024)
 #endif
 
-//#define DEBUG
+// DEBUG is defined by the build when the BOOTLOADER_DEBUG CMake option is on (cmake -DBOOTLOADER_DEBUG=ON)
 
 #ifdef DEBUG
 #include <stdio.h>
@@ -241,7 +241,7 @@ const uint32_t     MAX_DATA_LEN = 1024;  // FLASH_SECTOR_SIZE;
 
 static bool is_error(uint32_t status) { return status == RSP_ERR; }
 
-static uint32_t handle_sync(uint32_t *args_in, uint8_t *data_in, uint32_t *resp_args_out, uint8_t *resp_data_out) { return RSP_SYNC; }
+static uint32_t handle_sync(__unused uint32_t *args_in, __unused uint8_t *data_in, __unused uint32_t *resp_args_out, __unused uint8_t *resp_data_out) { return RSP_SYNC; }
 
 static uint32_t size_read(uint32_t *args_in, uint32_t *data_len_out, uint32_t *resp_data_len_out) {
     uint32_t addr = args_in[0];
@@ -260,7 +260,7 @@ static uint32_t size_read(uint32_t *args_in, uint32_t *data_len_out, uint32_t *r
     return RSP_OK;
 }
 
-static uint32_t handle_read(uint32_t *args_in, uint8_t *data_in, uint32_t *resp_args_out, uint8_t *resp_data_out) {
+static uint32_t handle_read(uint32_t *args_in, __unused uint8_t *data_in, __unused uint32_t *resp_args_out, uint8_t *resp_data_out) {
     uint32_t addr = args_in[0];
     uint32_t size = args_in[1];
 
@@ -288,7 +288,7 @@ static uint32_t size_csum(uint32_t *args_in, uint32_t *data_len_out, uint32_t *r
     return RSP_OK;
 }
 
-static uint32_t handle_csum(uint32_t *args_in, uint8_t *data_in, uint32_t *resp_args_out, uint8_t *resp_data_out) {
+static uint32_t handle_csum(uint32_t *args_in, __unused uint8_t *data_in, uint32_t *resp_args_out, __unused uint8_t *resp_data_out) {
     uint32_t dummy_dest;
     uint32_t addr = args_in[0];
     uint32_t size = args_in[1];
@@ -367,7 +367,7 @@ static uint32_t calc_crc32(void *ptr, uint32_t len) {
     return crc;
 }
 
-static uint32_t handle_crc(uint32_t *args_in, uint8_t *data_in, uint32_t *resp_args_out, uint8_t *resp_data_out) {
+static uint32_t handle_crc(uint32_t *args_in, __unused uint8_t *data_in, uint32_t *resp_args_out, __unused uint8_t *resp_data_out) {
     uint32_t addr = args_in[0];
     uint32_t size = args_in[1];
 
@@ -376,7 +376,7 @@ static uint32_t handle_crc(uint32_t *args_in, uint8_t *data_in, uint32_t *resp_a
     return RSP_OK;
 }
 
-static uint32_t handle_erase(uint32_t *args_in, uint8_t *data_in, uint32_t *resp_args_out, uint8_t *resp_data_out) {
+static uint32_t handle_erase(uint32_t *args_in, __unused uint8_t *data_in, __unused uint32_t *resp_args_out, __unused uint8_t *resp_data_out) {
     uint32_t addr = args_in[0];
     uint32_t size = args_in[1];
 
@@ -419,7 +419,7 @@ static uint32_t size_write(uint32_t *args_in, uint32_t *data_len_out, uint32_t *
     return RSP_OK;
 }
 
-static uint32_t handle_write(uint32_t *args_in, uint8_t *data_in, uint32_t *resp_args_out, uint8_t *resp_data_out) {
+static uint32_t handle_write(uint32_t *args_in, uint8_t *data_in, uint32_t *resp_args_out, __unused uint8_t *resp_data_out) {
     uint32_t addr = args_in[0];
     uint32_t size = args_in[1];
 
@@ -476,7 +476,7 @@ static bool image_header_ok(struct image_header *hdr) {
     return true;
 }
 
-static uint32_t handle_seal(uint32_t *args_in, uint8_t *data_in, uint32_t *resp_args_out, uint8_t *resp_data_out) {
+static uint32_t handle_seal(uint32_t *args_in, __unused uint8_t *data_in, __unused uint32_t *resp_args_out, __unused uint8_t *resp_data_out) {
     struct image_header hdr = {
         .vtor = args_in[0],
         .size = args_in[1],
@@ -503,7 +503,7 @@ static uint32_t handle_seal(uint32_t *args_in, uint8_t *data_in, uint32_t *resp_
     return RSP_OK;
 }
 
-static uint32_t handle_go(uint32_t *args_in, uint8_t *data_in, uint32_t *resp_args_out, uint8_t *resp_data_out) {
+static uint32_t handle_go(uint32_t *args_in, __unused uint8_t *data_in, __unused uint32_t *resp_args_out, __unused uint8_t *resp_data_out) {
     disable_interrupts();
 
     reset_peripherals();
@@ -516,7 +516,7 @@ static uint32_t handle_go(uint32_t *args_in, uint8_t *data_in, uint32_t *resp_ar
     return RSP_ERR;
 }
 
-static uint32_t handle_info(uint32_t *args_in, uint8_t *data_in, uint32_t *resp_args_out, uint8_t *resp_data_out) {
+static uint32_t handle_info(__unused uint32_t *args_in, __unused uint8_t *data_in, uint32_t *resp_args_out, __unused uint8_t *resp_data_out) {
     resp_args_out[0] = WRITE_ADDR_MIN;
     resp_args_out[1] = (XIP_BASE + PICO_FLASH_SIZE_BYTES) - WRITE_ADDR_MIN;
     resp_args_out[2] = FLASH_SECTOR_SIZE;
@@ -542,14 +542,14 @@ static void do_reboot(bool to_bootloader) {
     }
 }
 
-static uint32_t size_reboot(uint32_t *args_in, uint32_t *data_len_out, uint32_t *resp_data_len_out) {
+static uint32_t size_reboot(__unused uint32_t *args_in, uint32_t *data_len_out, uint32_t *resp_data_len_out) {
     *data_len_out      = 0;
     *resp_data_len_out = 0;
 
     return RSP_OK;
 }
 
-static uint32_t handle_reboot(uint32_t *args_in, uint8_t *data_in, uint32_t *resp_args_out, uint8_t *resp_data_out) {
+static uint32_t handle_reboot(uint32_t *args_in, __unused uint8_t *data_in, __unused uint32_t *resp_args_out, __unused uint8_t *resp_data_out) {
     // Will never return
     do_reboot(args_in[0]);
 

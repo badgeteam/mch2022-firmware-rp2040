@@ -14,7 +14,7 @@
 #include <string.h>
 
 #include "RP2040.h"
-#include "bsp/board.h"
+#include "bsp/board_api.h"
 #include "hardware.h"
 #include "hardware/adc.h"
 #include "hardware/structs/watchdog.h"
@@ -223,14 +223,6 @@ void i2c_handle_register_write(uint8_t reg, uint8_t value) {
             break;
         case I2C_REGISTER_LCD_BACKLIGHT:
             lcd_backlight(value);
-            break;
-        case I2C_REGISTER_ADC_TRIGGER:
-            if (value & 0x01) {
-                // To-do: read ADC
-            }
-            if (value & 0x02) {
-                // To-do: read ADC
-            }
             break;
         case I2C_REGISTER_BL_TRIGGER:
             if (value == 0xBE) {

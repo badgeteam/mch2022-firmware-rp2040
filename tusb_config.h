@@ -39,30 +39,17 @@ extern "C" {
 #error CFG_TUSB_MCU must be defined
 #endif
 
-// RHPort number used for device can be defined by board.mk, default to port 0
-#ifndef BOARD_DEVICE_RHPORT_NUM
-#define BOARD_DEVICE_RHPORT_NUM 0
+// Root hub port used for the device stack, and its maximum speed (full speed on the RP2040)
+#ifndef BOARD_TUD_RHPORT
+#define BOARD_TUD_RHPORT 0
 #endif
 
-// RHPort max operational speed can defined by board.mk
-// Default to Highspeed for MCU with internal HighSpeed PHY (can be port specific), otherwise FullSpeed
-#ifndef BOARD_DEVICE_RHPORT_SPEED
-#if (CFG_TUSB_MCU == OPT_MCU_LPC18XX || CFG_TUSB_MCU == OPT_MCU_LPC43XX || CFG_TUSB_MCU == OPT_MCU_MIMXRT10XX || CFG_TUSB_MCU == OPT_MCU_NUC505 || \
-     CFG_TUSB_MCU == OPT_MCU_CXD56 || CFG_TUSB_MCU == OPT_MCU_SAMX7X)
-#define BOARD_DEVICE_RHPORT_SPEED OPT_MODE_HIGH_SPEED
-#else
-#define BOARD_DEVICE_RHPORT_SPEED OPT_MODE_FULL_SPEED
-#endif
+#ifndef BOARD_TUD_MAX_SPEED
+#define BOARD_TUD_MAX_SPEED OPT_MODE_DEFAULT_SPEED
 #endif
 
-// Device mode with rhport and speed defined by board.mk
-#if BOARD_DEVICE_RHPORT_NUM == 0
-#define CFG_TUSB_RHPORT0_MODE (OPT_MODE_DEVICE | BOARD_DEVICE_RHPORT_SPEED)
-#elif BOARD_DEVICE_RHPORT_NUM == 1
-#define CFG_TUSB_RHPORT1_MODE (OPT_MODE_DEVICE | BOARD_DEVICE_RHPORT_SPEED)
-#else
-#error "Incorrect RHPort configuration"
-#endif
+#define CFG_TUD_ENABLED   1
+#define CFG_TUD_MAX_SPEED BOARD_TUD_MAX_SPEED
 
 #ifndef CFG_TUSB_OS
 #define CFG_TUSB_OS OPT_OS_NONE
@@ -95,25 +82,16 @@ extern "C" {
 #endif
 
 //------------- CLASS -------------//
-#define CFG_TUD_HID    0
 #define CFG_TUD_CDC    2
-#define CFG_TUD_MSC    0
-#define CFG_TUD_MIDI   0
 #define CFG_TUD_VENDOR 2
 
 #define CFG_TUD_CDC_RX_BUFSIZE 256
 #define CFG_TUD_CDC_TX_BUFSIZE 256
 
-#define CFG_TUD_VENDOR_EPSIZE     32
-#define CFG_TUD_VENDOR_EP_BUFSIZE 512
+// Packet size of the WebUSB bulk endpoints, 64 is the maximum for full speed (also used in the descriptor)
+#define CFG_TUD_VENDOR_EPSIZE     64
 #define CFG_TUD_VENDOR_RX_BUFSIZE 512
 #define CFG_TUD_VENDOR_TX_BUFSIZE 512
-
-// HID buffer size Should be sufficient to hold ID (if any) + Data
-#define CFG_TUD_HID_EP_BUFSIZE 16
-
-// MSC Buffer size of Device Mass storage
-#define CFG_TUD_MSC_EP_BUFSIZE 512
 
 #ifdef __cplusplus
 }

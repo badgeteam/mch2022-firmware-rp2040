@@ -10,7 +10,6 @@
 #include <stdlib.h>
 #include <string.h>
 
-#include "bsp/board.h"
 #include "hardware.h"
 #include "hardware/clocks.h"
 #include "hardware/pwm.h"

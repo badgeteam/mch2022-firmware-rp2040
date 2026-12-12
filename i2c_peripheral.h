@@ -10,7 +10,7 @@ void setup_i2c_peripheral(i2c_inst_t *i2c, uint8_t sda_pin, uint8_t scl_pin, uin
 void setup_i2c_registers(int param_ir_statemachine);
 
 void i2c_slave_handler(i2c_inst_t *i2c, i2c_slave_event_t event);
-void i2c_task();
+void i2c_task(void);
 
 void i2c_register_write(uint8_t reg, uint8_t value);
 
@@ -22,7 +22,7 @@ void i2c_set_webusb_mode(uint8_t mode);
 void i2c_set_crash_debug_state(bool crashed, bool debug);
 
 void i2c_set_reset_attempted(bool attempted);
-bool i2c_get_reset_allowed();
+bool i2c_get_reset_allowed(void);
 
 enum {
     // 0-7
@@ -38,7 +38,7 @@ enum {
     // 8-15
     I2C_REGISTER_INTERRUPT1,
     I2C_REGISTER_INTERRUPT2,
-    I2C_REGISTER_ADC_TRIGGER,
+    I2C_REGISTER_ADC_TRIGGER,  // Not implemented, the ADC values are updated continuously
     I2C_REGISTER_ADC_VALUE_VUSB_LO,
     I2C_REGISTER_ADC_VALUE_VUSB_HI,
     I2C_REGISTER_ADC_VALUE_VBAT_LO,
@@ -159,7 +159,7 @@ enum {
     I2C_REGISTER_WS2812_MODE,
     I2C_REGISTER_WS2812_TRIGGER,
     I2C_REGISTER_WS2812_LENGTH,
-    I2C_REGISTER_WS2812_SPEED,
+    I2C_REGISTER_WS2812_SPEED,  // Not implemented, the output always runs at 800 kHz
     I2C_REGISTER_WS2812_LED0_DATA0,
     I2C_REGISTER_WS2812_LED0_DATA1,
     I2C_REGISTER_WS2812_LED0_DATA2,
@@ -205,7 +205,7 @@ enum {
     I2C_REGISTER_WS2812_LED8_DATA2,
     I2C_REGISTER_WS2812_LED8_DATA3,
 
-    // 136-143
+    // 144-151
     I2C_REGISTER_WS2812_LED9_DATA0,
     I2C_REGISTER_WS2812_LED9_DATA1,
     I2C_REGISTER_WS2812_LED9_DATA2,
@@ -215,5 +215,5 @@ enum {
     I2C_REGISTER_RESERVED25,
     I2C_REGISTER_RESERVED26,
 
-    // ... (128-255)
+    // ... (152-255)
 };

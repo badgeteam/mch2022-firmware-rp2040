@@ -23,16 +23,12 @@
 //
 int nec_tx_init(PIO pio, uint pin_num) {
     // initialise PIO to transmit NEC IR frames on specified GPIO pin
-    // returns state machine number on success, otherwise -1 if an error occurred
+    // returns the state machine number, panics if the PIO has no room for the programs or state machines
 
     // load and run carrier burst program
     //
     uint carrier_burst_offset = pio_add_program(pio, &nec_carrier_burst_program);
     int  carrier_burst_sm     = pio_claim_unused_sm(pio, true);
-
-    if (carrier_burst_sm == -1) {
-        return -1;
-    }
 
     nec_carrier_burst_program_init(pio, carrier_burst_sm, carrier_burst_offset, pin_num,
                                    38.222e3);  // 38.222 kHz carrier
@@ -41,10 +37,6 @@ int nec_tx_init(PIO pio, uint pin_num) {
     //
     uint carrier_control_offset = pio_add_program(pio, &nec_carrier_control_program);
     int  carrier_control_sm     = pio_claim_unused_sm(pio, true);
-
-    if (carrier_control_sm == -1) {
-        return -1;
-    }
 
     nec_carrier_control_program_init(pio, carrier_control_sm, carrier_control_offset,
                                      2 * (1 / 562.5e-6),  // 2 state machine ticks per 562.5us carrier burst
