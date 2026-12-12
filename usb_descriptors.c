@@ -14,7 +14,7 @@
 
 char const* string_desc_arr[] = {
     (const char[]){0x09, 0x04},  // 0: is supported language is English (0x0409)
-    "Badge.team",                // 1: Manufacturer
+    "Badge.Team",                // 1: Manufacturer
     "MCH2022 badge",             // 2: Product
     "ESP32 console",             // 3: CDC Interface
     "FPGA console",              // 4: CDC Interface
@@ -84,8 +84,8 @@ tusb_desc_device_t const desc_device = {
     .bDeviceSubClass    = MISC_SUBCLASS_COMMON,
     .bDeviceProtocol    = MISC_PROTOCOL_IAD,
     .bMaxPacketSize0    = CFG_TUD_ENDPOINT0_SIZE,    // Endpoint 0 packet size
-    .idVendor           = 0x16D0,                    // MCH2022 badge vendor identifier
-    .idProduct          = 0x0F9A,                    // MCH2022 badge product identifier
+    .idVendor           = 0x1209,                    // pid.codes vendor identifier
+    .idProduct          = 0x4200,                    // Product identifier
     .bcdDevice          = 0x0100,                    // Protocol version
     .iManufacturer      = STRING_DESC_MANUFACTURER,  // Index of manufacturer name string
     .iProduct           = STRING_DESC_PRODUCT,       // Index of product name string
